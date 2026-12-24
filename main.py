@@ -41,13 +41,21 @@ def minimum_cover(universe_size, masks):
             conflicts[element] |= mask
             bits ^= bit
 
+    sizes = [mask.bit_count() for mask in subsets]
+    largest_size = sizes[0]
+    # A set smaller than the required gain can never pass a capacity test.
+    eligible = [subsets] + [
+        [mask for mask, size in zip(subsets, sizes) if size >= gain]
+        for gain in range(1, largest_size + 1)
+    ]
+
     def lower_bound(remaining, limit=0):
         count = remaining.bit_count()
         if limit:
             # For pruning, only the predicate LB > limit is needed. Once
             # any gain reaches this threshold, the capacity bound passes.
             required_gain = (count + limit - 1) // limit
-            for mask in subsets:
+            for mask in eligible[required_gain]:
                 if (mask & remaining).bit_count() >= required_gain:
                     break
             else:
@@ -83,13 +91,42 @@ def minimum_cover(universe_size, masks):
                 break
         # An exact terminal check avoids calculating bounds at leaf nodes.
         if budget == 1:
-            return any(remaining & mask == remaining for mask in choices)
+            for mask in choices:
+                if remaining & mask == remaining:
+                    return True
+            return False
+        if remaining.bit_count() > budget * largest_size:
+            return False
         state = (remaining, budget)
         if state in failed:
             return False
-        if lower_bound(remaining, budget) > budget:
+        if budget == 2:
+            # One set must cover the branching element; the other must
+            # contain its entire remainder. This tests all possible pairs.
+            for mask in choices:
+                rest = remaining & ~mask
+                if not rest:
+                    return True
+                if rest.bit_count() > largest_size:
+                    continue
+                for bit, options in ordered_candidates:
+                    if rest & bit:
+                        break
+                for other in options:
+                    if rest & other == rest:
+                        return True
+            if len(failed) >= 32768:
+                failed.clear()
+            failed.add(state)
             return False
-        for mask in sorted(choices, key=lambda mask: (mask & remaining).bit_count(), reverse=True):
+        if lower_bound(remaining, budget) > budget:
+            if len(failed) >= 32768:
+                failed.clear()
+            failed.add(state)
+            return False
+        # Lists inherit descending size order from subsets. Every choice
+        # covers the branching element, so none can have zero gain.
+        for mask in choices:
             if can(remaining & ~mask, budget - 1):
                 return True
         # Eviction changes only speed, never the result of the search.
